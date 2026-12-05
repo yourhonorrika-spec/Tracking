@@ -3,86 +3,124 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>GPS Tracker — Live + Demo</title>
+<title>Live GPS Tracker</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <style>
- body{font-family:Arial,sans-serif;margin:0;display:flex;flex-direction:column;height:100vh}
- #header{background:#2c3e50;color:#fff;padding:12px;text-align:center}
- #map{flex-grow:1}
- #panel{position:absolute;top:70px;right:15px;z-index:1000;background:#fff;padding:14px;border-radius:8px;box-shadow:0 4px 8px rgba(0,0,0,.18);width:240px;font-size:13px}
- .mv{color:#e74c3c;font-weight:bold}.st{color:#2ecc71;font-weight:bold}
- button{width:100%;padding:9px;margin-top:8px;border:none;border-radius:5px;color:#fff;font-size:13px;cursor:pointer}
- .live{background:#27ae60}.demo{background:#8e44ad}.off{background:#7f8c8d}
- .active{outline:3px solid #f1c40f}
- small{color:#777}
+  body { margin: 0; padding: 0; font-family: Arial, sans-serif; }
+  #map { width: 100vw; height: 100vh; }
+  
+  /* Clean, simple panel */
+  #panel {
+    position: absolute; top: 15px; right: 15px; z-index: 1000;
+    background: white; padding: 15px; border-radius: 8px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.2); width: 220px;
+  }
+  #panel h3 { margin: 0 0 10px 0; font-size: 16px; color: #333; border-bottom: 1px solid #eee; padding-bottom: 5px;}
+  .info-row { margin: 8px 0; font-size: 14px; color: #555; }
+  .info-row b { color: #222; }
+  
+  .status-moving { color: #e74c3c; font-weight: bold; }
+  .status-stationary { color: #2ecc71; font-weight: bold; }
+  
+  button {
+    width: 100%; padding: 10px; margin-top: 10px; background: #0088cc; color: white;
+    border: none; border-radius: 5px; font-weight: bold; cursor: pointer; font-size: 14px;
+  }
+  button:hover { background: #0077b5; }
 </style>
 </head>
 <body>
-<div id="header"><h2>📍 GPS Tracker</h2></div>
+
 <div id="map"></div>
+
 <div id="panel">
- <h3 style="margin:0 0 8px">Status</h3>
- <p><b>Moving:</b> <span id="status" class="st">—</span></p>
- <p><b>Speed:</b> <span id="speed">0</span> m/s</p>
- <p><b>Lat/Lng:</b> <span id="pos">—</span></p>
- <p><b>Accuracy:</b> ±<span id="acc">—</span> m</p>
- <p><b>Mode:</b> <span id="mode">Off</span></p>
- <button class="live" id="btnLive" onclick="startLive()">📡 Track My Real GPS</button>
- <button class="demo" id="btnDemo" onclick="startDemo()">🚗 Demo Drive (around me)</button>
- <button class="off" onclick="stopAll()">⏹ Stop / Reset</button>
- <small>One mode at a time. Demo simulates from your current spot.</small>
+  <h3>📍 Tracking Status</h3>
+  <p class="info-row"><b>Status:</b> <span id="status" class="status-stationary">Waiting...</span></p>
+  <p class="info-row"><b>Speed:</b> <span id="speed">0</span> m/s</p>
+  <p class="info-row"><b>Lat:</b> <span id="lat">--</span></p>
+  <p class="info-row"><b>Lng:</b> <span id="lng">--</span></p>
+  <button onclick="shareTelegram()">📤 Share to Telegram</button>
 </div>
+
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-const map=L.map('map').setView([37.7749,-122.4194],17);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
-let marker=L.marker([37.7749,-122.4194]).addTo(map);
-let last=null,lastT=0,liveWatch=null,demoTimer=null,mode='off',home=[37.7749,-122.4194];
+  const map = L.map('map').setView([0, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap'
+  }).addTo(map);
 
-function setUI(m){mode=m;document.getElementById('mode').innerText=m;
- document.getElementById('btnLive').classList.toggle('active',m==='live');
- document.getElementById('btnDemo').classList.toggle('active',m==='demo');}
+  let marker = null;
+  
+  // Variables to "freeze" the UI when stationary
+  let lastLat = 0, lastLng = 0, lastSpeed = 0;
+  let hasMoved = false;
 
-function evaluate(lat,lng,acc,speedMs){
- const now=[lat,lng],t=Date.now();let dist=0,v=null;
- if(last&&lastT){dist=map.distance(new L.LatLng(last[0],last[1]),new L.LatLng(lat,lng));
-   const dt=(t-lastT)/1000;if(dt>0)v=dist/dt;}
- last=now;lastT=t;
- const thr=Math.max(6,(acc||8)*1.5);           // ignore GPS jitter
- let moving=(speedMs!=null&&!isNaN(speedMs))?(speedMs>0.8):(v!=null&&v>1.2&&dist>thr);
- const s=document.getElementById('status');
- s.innerText=moving?'🏃 Moving':'🧍 Stationary';s.className=moving?'mv':'st';
- document.getElementById('speed').innerText=(v!=null?v:(speedMs||0)).toFixed(1);
- document.getElementById('pos').innerText=lat.toFixed(5)+', '+lng.toFixed(5);
- document.getElementById('acc').innerText=acc?acc.toFixed(0):'?';
- marker.setLatLng(now);map.panTo(now);
-}
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(
+      (pos) => {
+        const currentLat = pos.coords.latitude;
+        const currentLng = pos.coords.longitude;
+        const currentSpeed = pos.coords.speed !== null ? pos.coords.speed : 0;
 
-function clearAll(){if(liveWatch!=null){navigator.geolocation.clearWatch(liveWatch);liveWatch=null;}
- if(demoTimer!=null){clearInterval(demoTimer);demoTimer=null;}last=null;lastT=0;}
+        // Calculate distance from the last known position
+        let distance = 0;
+        if (hasMoved) {
+          const pointA = new L.LatLng(lastLat, lastLng);
+          const pointB = new L.LatLng(currentLat, currentLng);
+          distance = map.distance(pointA, pointB);
+        }
 
-function stopAll(){clearAll();setUI('off');
- document.getElementById('status').innerText='—';document.getElementById('status').className='st';
- document.getElementById('speed').innerText='0';
- marker.setLatLng(home);map.panTo(home);}
+        // LOGIC: Only update if actually moving (more than 5 meters or speed > 1 m/s)
+        if (distance > 5 || currentSpeed > 1) {
+          // UPDATE EVERYTHING (Moving)
+          lastLat = currentLat;
+          lastLng = currentLng;
+          lastSpeed = currentSpeed;
+          hasMoved = true;
 
-function startLive(){stopAll();setUI('live');
- if(!navigator.geolocation){alert('No geolocation support');setUI('off');return;}
- liveWatch=navigator.geolocation.watchPosition(p=>{
-   home=[p.coords.latitude,p.coords.longitude];
-   evaluate(home[0],home[1],p.coords.accuracy,p.coords.speed);
- },e=>{alert('Location denied: '+e.message);setUI('off');},
- {enableHighAccuracy:true,maximumAge:1000,timeout:10000});}
+          document.getElementById('status').innerText = "🏃 Moving";
+          document.getElementById('status').className = "status-moving";
+          document.getElementById('speed').innerText = lastSpeed.toFixed(1);
+          document.getElementById('lat').innerText = lastLat.toFixed(5);
+          document.getElementById('lng').innerText = lastLng.toFixed(5);
 
-function startDemo(){clearAll();setUI('demo');          // stop live first, keep home
- const[la,lo]=home;
- const pts=[[la,lo],[la+0.00012,lo],[la+0.00012,lo+0.00016],[la,lo+0.00016]]; // ~13m loop
- let i=0;
- demoTimer=setInterval(()=>{
-   const a=pts[i%4],b=pts[(i+1)%4],f=(i%4===0?0:(i%4)/4); // smooth sub-steps
-   evaluate(a[0]+(b[0]-a[0])*0.25,a[1]+(b[1]-a[1])*0.25,null,null);
-   i++;
- },250);}
+          // Update map marker and smoothly pan
+          if (!marker) {
+            marker = L.marker([lastLat, lastLng]).addTo(map);
+            map.setView([lastLat, lastLng], 18);
+          } else {
+            marker.setLatLng([lastLat, lastLng]);
+            map.panTo([lastLat, lastLng]);
+          }
+        } else {
+          // FREEZE UI (Stationary)
+          // We do NOT update the numbers. They stay exactly as they were!
+          document.getElementById('status').innerText = "🧍 Stationary";
+          document.getElementById('status').className = "status-stationary";
+          
+          // We do NOT pan the map, so it doesn't jitter
+        }
+      },
+      (err) => {
+        document.getElementById('status').innerText = "GPS Error";
+        console.error(err);
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
+    );
+  } else {
+    alert("Geolocation not supported.");
+  }
+
+  // Telegram Share Function
+  function shareTelegram() {
+    if (!hasMoved) {
+      alert("Waiting for GPS location...");
+      return;
+    }
+    const mapsLink = `https://www.google.com/maps?q=${lastLat},${lastLng}`;
+    const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(mapsLink)}&text=${encodeURIComponent("Here is my live location:")}`;
+    window.open(telegramUrl, '_blank');
+  }
 </script>
 </body>
 </html>
