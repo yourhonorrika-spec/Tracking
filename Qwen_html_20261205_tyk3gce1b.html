@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hackathon GPS Tracker Preview</title>
+    <!-- Leaflet CSS for the map -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; padding: 0; display: flex; flex-direction: column; height: 100vh; }
+        #header { background: #2c3e50; color: white; padding: 15px; text-align: center; }
+        #map { flex-grow: 1; width: 100%; }
+        #info-panel {
+            position: absolute; top: 80px; right: 20px; z-index: 1000;
+            background: white; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            width: 250px; font-size: 14px;
+        }
+        .status-moving { color: #e74c3c; font-weight: bold; }
+        .status-stationary { color: #2ecc71; font-weight: bold; }
+        button {
+            width: 100%; padding: 10px; margin-top: 10px; cursor: pointer;
+            background: #3498db; color: white; border: none; border-radius: 5px; font-size: 14px;
+        }
+        button:hover { background: #2980b9; }
+        button.stop { background: #e74c3c; }
+    </style>
+</head>
+<body>
+
+    <div id="header">
+        <h2>📍 Hackathon GPS Tracker (Local Preview)</h2>
+    </div>
+
+    <div id="map"></div>
+
+    <div id="info-panel">
+        <h3>Tracking Status</h3>
+        <p><strong>Status:</strong> <span id="movement-status" class="status-stationary">Stationary</span></p>
+        <p><strong>Lat:</strong> <span id="lat">--</span></p>
+        <p><strong>Lng:</strong> <span id="lng">--</span></p>
+        <p><strong>Speed:</strong> <span id="speed">0</span> m/s</p>
+        <hr>
+        <button id="sim-btn" onclick="toggleSimulation()">▶️ Start Simulated Drive</button>
+        <button onclick="getRealGPS()">📡 Get My Real GPS</button>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+        // 1. Initialize the Map (Centered on San Francisco for the demo)
+        const map = L.map('map').setView([37.7749, -122.4194], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        // 2. Add a marker for the user
+        let userMarker = L.marker([37.7749, -122.4194]).addTo(map);
+        let lastLocation = [37.7749, -122.4194];
+        let simulationInterval = null;
+
+        // 3. The Logic: Calculate if moving or stationary
+        function updateMovementStatus(currentLat, currentLng) {
+            // Calculate distance from the last known point using Leaflet's built-in distance function
+            let pointA = new L.LatLng(lastLocation[0], lastLocation[1]);
+            let pointB = new L.LatLng(currentLat, currentLng);
+            let distanceInMeters = map.distance(pointA, pointB);
+            
+            // Calculate speed (distance / 1 second, since our sim updates every 1000ms)
+            let speed = distanceInMeters.toFixed(2);
+
+            // Update UI
+            document.getElementById('lat').innerText = currentLat.toFixed(5);
+            document.getElementById('lng').innerText = currentLng.toFixed(5);
+            document.getElementById('speed').innerText = speed;
+
+            const statusEl = document.getElementById('movement-status');
+            
+            // If moved more than 2 meters in 1 second, consider it "Moving"
+            if (distanceInMeters > 2) {
+                statusEl.innerText = "🏃 Moving";
+                statusEl.className = "status-moving";
+            } else {
+                statusEl.innerText = "🧍 Stationary";
+                statusEl.className = "status-stationary";
+            }
+
+            // Update last location for the next check
+            lastLocation = [currentLat, currentLng];
+            
+            // Move the map to follow the user
+            map.panTo([currentLat, currentLng]);
+        }
+
+        // 4. Feature A: Simulated Movement (The "Preview" for judges)
+        // This is a fake route driving down a street
+        const fakeRoute = [
+            [37.7749, -122.4194],
+            [37.7752, -122.4180],
+            [37.7758, -122.4165],
+            [37.7765, -122.4150],
+            [37.7775, -122.4135],
+            [37.7785, -122.4120],
+            [37.7795, -122.4105]
+        ];
+        let routeIndex = 0;
+
+        function toggleSimulation() {
+            const btn = document.getElementById('sim-btn');
+            if (simulationInterval) {
+                // Stop simulation
+                clearInterval(simulationInterval);
+                simulationInterval = null;
+                btn.innerText = "▶️ Start Simulated Drive";
+                btn.classList.remove('stop');
+            } else {
+                // Start simulation
+                routeIndex = 0;
+                btn.innerText = "⏹️ Stop Simulation";
+                btn.classList.add('stop');
+                
+                simulationInterval = setInterval(() => {
+                    let nextPoint = fakeRoute[routeIndex];
+                    userMarker.setLatLng(nextPoint);
+                    updateMovementStatus(nextPoint[0], nextPoint[1]);
+                    
+                    routeIndex++;
+                    if (routeIndex >= fakeRoute.length) routeIndex = 0; // Loop the route
+                }, 1000); // Updates every 1 second
+            }
+        }
+
+        // 5. Feature B: Real GPS (If you want to test on your actual phone/laptop)
+        function getRealGPS() {
+            if (!navigator.geolocation) {
+                alert("Geolocation is not supported by your browser.");
+                return;
+            }
+            alert("Tracking your real location... (Make sure to allow location permissions!)");
+            
+            navigator.geolocation.watchPosition(
+                (position) => {
+                    let lat = position.coords.latitude;
+                    let lng = position.coords.longitude;
+                    userMarker.setLatLng([lat, lng]);
+                    updateMovementStatus(lat, lng);
+                },
+                (error) => { console.error(error); }
+            );
+        }
+    </script>
+</body>
+</html>
